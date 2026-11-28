@@ -4,17 +4,26 @@ A Windows control surface for the Roland S-1 (AIRA Compact) over USB. It puts ev
 MIDI-controllable S-1 parameter on one screen, so you don't have to work through
 SHIFT + pad menus on the hardware.
 
-## Run it on Windows
+## Get it
 
-1. Copy the `s1-controller` folder to your PC.
-2. Plug in the S-1 with USB-C. Windows installs the driver by itself.
-3. Close any DAW that has the S-1 open. Windows lets only one program use a MIDI port at a time.
-4. Double-click **`S1 Controller.cmd`**. It opens the app in its own window using Microsoft
-   Edge, which every Windows 10/11 PC has, or Chrome. You can also open `index.html` in Edge or Chrome.
-5. Click **Connect MIDI** and allow MIDI access. The app finds the S-1 ports by itself.
+**Windows installer (recommended):** download `S1-Controller-Setup-x.y.z.exe` from the
+[latest release](https://github.com/rechandler/s1-controller/releases/latest) and run it.
+It installs for your user only, so it doesn't need admin rights. It adds S-1 Controller to the
+Start menu and the desktop, and it opens in its own window using Microsoft Edge (or Chrome).
+You can uninstall it from Settings → Apps.
 
-You don't need to install anything or go online. The app is a single HTML file and uses
-the browser's built-in Web MIDI support.
+**In the browser:** open <https://rechandler.github.io/s1-controller/> in Edge or Chrome.
+Nothing to install.
+
+**From the files:** copy this folder to your PC and double-click `S1 Controller.cmd`.
+
+## First run
+
+1. Plug in the S-1 with USB-C. Windows installs the driver by itself.
+2. Close any DAW that has the S-1 open. Windows lets only one program use a MIDI port at a time.
+3. Click **Connect MIDI** and allow MIDI access. The app finds the S-1 ports by itself.
+
+The app works offline. It is a single HTML file and uses the browser's built-in Web MIDI support.
 
 ## What it does
 
@@ -66,3 +75,10 @@ the script in `index.html`. You can rename controls there or turn one into label
 - **Nothing changes on the S-1**: check that **Synth ch** matches the S-1's MIDI channel, and that
   the S-1's MIDI receive (Rx) for CC is on.
 - **MIDI permission was denied**: click the lock icon in the address bar, set MIDI to Allow, then reload.
+
+## Building
+
+- `.github/workflows/installer.yml` builds the installer with Inno Setup (`installer/s1-controller.iss`)
+  on every push. The `.exe` is attached to the workflow run. When you push a `v*` tag, such as `v1.0.0`,
+  it also publishes a GitHub release with the installer.
+- `.github/workflows/pages.yml` publishes `index.html` and `assets/` to GitHub Pages on every push to `main`.
