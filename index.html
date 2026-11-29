@@ -89,6 +89,15 @@ footer#perf{position:fixed;left:0;right:0;bottom:0;z-index:4;background:#0d0e10;
 .toast.show{opacity:1}
 .help{color:var(--dim);font-size:13px;max-width:780px}
 .help code{background:var(--panel2);padding:1px 5px;border-radius:4px}
+#scope{margin-bottom:14px}
+#scope .scopebar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:8px}
+#scope .scopebar h2{margin:0}
+#scope .scopebar select,#scope .scopebar input[type=number]{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:3px 6px;max-width:220px}
+#scope .readout{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--accent2);font-size:13px}
+#scopeCanvas{display:block;width:100%;height:190px;background:#0b0c0e;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+#scope.collapsed #scopeCanvas,#scope.collapsed .scopeopts{display:none}
+.scopeopts{display:contents}
+.scopeopts label{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:4px}
 @media (max-width:700px){
   footer#perf{flex-direction:column}
   .wheels{order:2}
@@ -119,6 +128,24 @@ footer#perf{position:fixed;left:0;right:0;bottom:0;z-index:4;background:#0d0e10;
 </nav>
 
 <main>
+  <section class="card" id="scope">
+    <div class="scopebar">
+      <h2>Oscilloscope</h2>
+      <button class="btn" id="scopeBtn">Start</button>
+      <span class="scopeopts">
+        <label>Input <select id="scopeIn"><option value="">(choose after Start)</option></select></label>
+        <label>Mode <select id="scopeMode"><option value="wave">Waveform</option><option value="spec">Spectrum</option></select></label>
+        <label>Time <select id="scopeTime">
+          <option value="2">2 ms</option><option value="5">5 ms</option><option value="10" selected>10 ms</option>
+          <option value="20">20 ms</option><option value="50">50 ms</option><option value="100">100 ms</option></select></label>
+        <label>Gain <select id="scopeGain"><option value="1">×1</option><option value="2">×2</option><option value="4">×4</option><option value="8">×8</option></select></label>
+        <label><input type="checkbox" id="scopeTrig" checked> Trigger</label>
+      </span>
+      <span class="readout" id="scopeRead"></span>
+      <button class="btn" id="scopeHide" title="Show or hide the scope">Hide</button>
+    </div>
+    <canvas id="scopeCanvas" title="Click to freeze or unfreeze"></canvas>
+  </section>
   <div id="view-params" class="grid"></div>
 
   <div id="view-patches" class="hidden">
@@ -421,6 +448,7 @@ function selectTab(tab){
   document.querySelectorAll(".tab").forEach(t => t.setAttribute("aria-selected", String(t.dataset.tab === tab)));
   const paramView = tab === "menu" || tab === "panel";
   $("#view-params").classList.toggle("hidden", !paramView);
+  $("#scope").classList.toggle("hidden", !paramView);
   $("#view-patches").classList.toggle("hidden", tab !== "patches");
   $("#view-log").classList.toggle("hidden", tab !== "log");
   $("#view-help").classList.toggle("hidden", tab !== "help");
@@ -656,6 +684,7 @@ function init(){
     }catch(err){ toast("That file isn't an S-1 Controller export"); }
     e.target.value = "";
   });
+  initScope();
   $("#logClear").addEventListener("click", () => { logLines.length = 0; $("#log").innerHTML = ""; });
 
   // Connect right away if the browser already allowed MIDI on a previous visit.
@@ -665,6 +694,182 @@ function init(){
     setStatus("This browser has no Web MIDI. Use Microsoft Edge or Google Chrome.", "err");
   }
 }
+/* ---------------- oscilloscope ----------------
+   The S-1 is also a USB audio interface, so Windows lists it as a recording
+   device. The scope captures that stream (no echo cancellation, noise
+   suppression or auto gain) and draws it with a rising-edge trigger. */
+const scope = {ctx:null, stream:null, src:null, an:null, buf:null, fbuf:null, raf:0, frozen:false};
+const NOTE_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+
+function initScope(){
+  const opts = ["scopeMode","scopeTime","scopeGain"];
+  opts.forEach(id => { if (settings[id]) $("#"+id).value = settings[id]; $("#"+id).addEventListener("change", e => { settings[id] = e.target.value; save(); }); });
+  if (settings.scopeTrig === false) $("#scopeTrig").checked = false;
+  $("#scopeTrig").addEventListener("change", e => { settings.scopeTrig = e.target.checked; save(); });
+  const setHidden = h => { $("#scope").classList.toggle("collapsed", h); $("#scopeHide").textContent = h ? "Show" : "Hide"; settings.scopeHidden = h; save(); };
+  setHidden(!!settings.scopeHidden);
+  $("#scopeHide").addEventListener("click", () => setHidden(!$("#scope").classList.contains("collapsed")));
+  $("#scopeBtn").addEventListener("click", () => scope.stream ? stopScope() : startScope());
+  $("#scopeIn").addEventListener("change", e => { settings.scopeIn = e.target.value; save(); if (scope.stream) startScope(); });
+  $("#scopeCanvas").addEventListener("click", () => {
+    if (!scope.stream) return;
+    scope.frozen = !scope.frozen;
+    const r = $("#scopeRead"); r.textContent = r.textContent.replace(/ · FROZEN$/, "") + (scope.frozen ? " · FROZEN" : "");
+  });
+  window.addEventListener("resize", sizeScope);
+  sizeScope(); drawScopeIdle("Click Start to see the S-1's audio. Choose the S-1 under Input.");
+}
+function sizeScope(){
+  const c = $("#scopeCanvas"), r = c.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  if (!r.width) return;
+  c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr);
+  if (!scope.stream) drawScopeIdle(scope.idleMsg);
+}
+function scopeGrid(g, w, h, dpr){
+  g.fillStyle = "#0b0c0e"; g.fillRect(0, 0, w, h);
+  g.strokeStyle = "#ffffff14"; g.lineWidth = 1;
+  g.beginPath();
+  for (let i = 1; i < 10; i++){ const x = Math.round(i*w/10)+.5; g.moveTo(x,0); g.lineTo(x,h); }
+  for (let i = 1; i < 8; i++){ const y = Math.round(i*h/8)+.5; g.moveTo(0,y); g.lineTo(w,y); }
+  g.stroke();
+  g.strokeStyle = "#ffffff30"; g.beginPath(); g.moveTo(0, Math.round(h/2)+.5); g.lineTo(w, Math.round(h/2)+.5); g.stroke();
+}
+function drawScopeIdle(msg){
+  scope.idleMsg = msg;
+  const c = $("#scopeCanvas"), g = c.getContext("2d"), dpr = window.devicePixelRatio || 1;
+  scopeGrid(g, c.width, c.height, dpr);
+  if (msg){ g.fillStyle = "#9aa1ab"; g.font = `${13*dpr}px Segoe UI, system-ui, sans-serif`; g.textAlign = "center"; g.fillText(msg, c.width/2, c.height/2 - 10*dpr); }
+}
+async function listAudioInputs(){
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
+  const sel = $("#scopeIn"), keep = sel.value || settings.scopeIn;
+  sel.innerHTML = "";
+  devs.forEach((d, i) => { const o = document.createElement("option"); o.value = d.deviceId; o.textContent = d.label || `Input ${i+1}`; sel.appendChild(o); });
+  let pick = devs.find(d => d.deviceId === keep) || devs.find(d => /\bS-?1\b/i.test(d.label));
+  if (pick) sel.value = pick.deviceId;
+  return pick;
+}
+async function startScope(){
+  if (!navigator.mediaDevices?.getUserMedia){ drawScopeIdle("This browser can't capture audio. Use Edge or Chrome."); return; }
+  stopScope(true);
+  try{
+    const want = $("#scopeIn").value || settings.scopeIn;
+    const audio = {echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:2};
+    if (want) audio.deviceId = {exact: want};
+    let stream;
+    try{ stream = await navigator.mediaDevices.getUserMedia({audio}); }
+    catch(e){ if (e.name === "OverconstrainedError" || e.name === "NotFoundError"){ delete audio.deviceId; stream = await navigator.mediaDevices.getUserMedia({audio}); } else throw e; }
+    scope.stream = stream;
+    // After permission, labels are visible: switch to the S-1 if we opened something else.
+    const s1 = await listAudioInputs();
+    const cur = stream.getAudioTracks()[0]?.getSettings().deviceId;
+    if (!want && s1 && cur && s1.deviceId !== cur){ return startScope(); }
+    if (cur) $("#scopeIn").value = cur;
+    settings.scopeIn = $("#scopeIn").value; save();
+    scope.ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (scope.ctx.state === "suspended") await scope.ctx.resume().catch(()=>{});
+    scope.src = scope.ctx.createMediaStreamSource(stream);
+    scope.an = scope.ctx.createAnalyser();
+    scope.an.fftSize = 16384; scope.an.smoothingTimeConstant = 0.6;
+    scope.an.minDecibels = -100; scope.an.maxDecibels = -10;
+    scope.src.connect(scope.an);      // not connected to the speakers: no feedback
+    scope.buf = new Float32Array(scope.an.fftSize);
+    scope.fbuf = new Float32Array(scope.an.frequencyBinCount);
+    $("#scopeBtn").textContent = "Stop";
+    scope.frozen = false;
+    stream.getAudioTracks()[0].addEventListener("ended", () => { stopScope(); drawScopeIdle("The audio input went away. Is the S-1 still plugged in?"); });
+    scopeLoop();
+  }catch(e){
+    stopScope(true);
+    drawScopeIdle(e.name === "NotAllowedError" ? "Microphone access was blocked. Allow it for this page, then click Start." : "Couldn't open the audio input: " + e.message);
+  }
+}
+function stopScope(quiet){
+  cancelAnimationFrame(scope.raf);
+  scope.stream?.getTracks().forEach(t => t.stop());
+  scope.ctx?.close().catch(()=>{});
+  Object.assign(scope, {ctx:null, stream:null, src:null, an:null});
+  $("#scopeBtn").textContent = "Start"; $("#scopeRead").textContent = "";
+  if (!quiet) drawScopeIdle("Stopped.");
+}
+function estimatePitch(buf, sr){
+  // Average period between rising zero crossings (with hysteresis). Good enough for a synth.
+  let last = -1, sum = 0, n = 0, armed = false, peak = 0;
+  for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+  if (peak < 0.01) return {hz:0, peak};
+  const th = peak * 0.1;
+  for (let i = 1; i < buf.length; i++){
+    if (buf[i] < -th) armed = true;
+    if (armed && buf[i-1] <= 0 && buf[i] > 0){
+      const x = i - 1 + buf[i-1] / (buf[i-1] - buf[i]);
+      if (last >= 0){ sum += x - last; n++; }
+      last = x; armed = false;
+    }
+  }
+  return {hz: n >= 2 ? sr / (sum / n) : 0, peak};
+}
+function noteOf(hz){
+  const m = 69 + 12 * Math.log2(hz / 440), r = Math.round(m), cents = Math.round((m - r) * 100);
+  return `${NOTE_NAMES[(r % 12 + 12) % 12]}${Math.floor(r / 12) - 1} ${cents >= 0 ? "+" : ""}${cents}¢`;
+}
+function scopeLoop(){
+  scope.raf = requestAnimationFrame(scopeLoop);
+  if (scope.frozen || !scope.an || document.hidden || $("#scope").classList.contains("collapsed") || $("#scope").classList.contains("hidden")) return;
+  const c = $("#scopeCanvas"), g = c.getContext("2d"), w = c.width, h = c.height, dpr = window.devicePixelRatio || 1;
+  const sr = scope.ctx.sampleRate, gain = +$("#scopeGain").value;
+  scopeGrid(g, w, h, dpr);
+  g.lineWidth = 1.6 * dpr; g.strokeStyle = "#ff5a1f"; g.shadowColor = "#ff5a1f"; g.shadowBlur = 6 * dpr;
+  g.font = `${11*dpr}px Segoe UI, system-ui, sans-serif`; g.textAlign = "left";
+  if ($("#scopeMode").value === "spec"){
+    scope.an.getFloatFrequencyData(scope.fbuf);
+    const bins = scope.fbuf.length, lo = Math.log10(20), hi = Math.log10(Math.min(20000, sr/2));
+    const minDb = scope.an.minDecibels, maxDb = scope.an.maxDecibels;
+    const binAt = x => Math.min(bins - 1, Math.round(10 ** (lo + (hi - lo) * x / w) / (sr/2) * bins));
+    g.beginPath();
+    for (let x = 0; x <= w; x++){
+      // loudest bin under this pixel, so peaks don't flicker in and out at the top end
+      let db = -Infinity;
+      for (let b = binAt(x), e = Math.max(b, binAt(x + 1) - 1); b <= e; b++) db = Math.max(db, scope.fbuf[b]);
+      db += 20 * Math.log10(gain);
+      const y = h - clamp((db - minDb) / (maxDb - minDb), 0, 1) * h;
+      x ? g.lineTo(x, y) : g.moveTo(x, y);
+    }
+    g.stroke(); g.shadowBlur = 0;
+    g.fillStyle = "#9aa1ab";
+    [50,100,200,500,1000,2000,5000,10000].forEach(f => { const x = (Math.log10(f) - lo) / (hi - lo) * w; g.fillText(f >= 1000 ? f/1000 + "k" : f, x + 3*dpr, h - 4*dpr); });
+    scope.an.getFloatTimeDomainData(scope.buf);
+  } else {
+    scope.an.getFloatTimeDomainData(scope.buf);
+    const buf = scope.buf, span = Math.min(buf.length >> 1, Math.round(+$("#scopeTime").value / 1000 * sr));
+    let start = buf.length - span;           // free-running: newest samples
+    if ($("#scopeTrig").checked){
+      // first rising crossing of 0 in the older half, so a full window always follows it
+      let armed = false;
+      for (let i = 1; i < buf.length - span; i++){
+        if (buf[i] < -0.01) armed = true;
+        if (armed && buf[i-1] <= 0 && buf[i] > 0){ start = i; break; }
+      }
+    }
+    g.beginPath();
+    const step = span / w;
+    for (let x = 0; x < w; x++){
+      // min/max per pixel column keeps narrow spikes visible at long time spans
+      const a = start + Math.floor(x * step), b = Math.max(a + 1, start + Math.floor((x + 1) * step));
+      let mn = 1e9, mx = -1e9;
+      for (let i = a; i < b; i++){ const v = buf[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+      const y1 = h/2 - clamp(mx * gain, -1, 1) * (h/2 - 2*dpr), y2 = h/2 - clamp(mn * gain, -1, 1) * (h/2 - 2*dpr);
+      if (x === 0) g.moveTo(x, y1); else g.lineTo(x, y1);
+      if (y2 - y1 > 1) g.lineTo(x, y2);
+    }
+    g.stroke(); g.shadowBlur = 0;
+    g.fillStyle = "#9aa1ab";
+    g.fillText(`${(+$("#scopeTime").value / 10).toString()} ms/div`, 6*dpr, h - 6*dpr);
+  }
+  const {hz, peak} = estimatePitch(scope.buf, sr);
+  const dbfs = peak > 0 ? (20 * Math.log10(peak)).toFixed(1) : "−∞";
+  $("#scopeRead").textContent = (hz > 15 && hz < 12000 ? `${hz.toFixed(1)} Hz · ${noteOf(hz)} · ` : "") + `peak ${dbfs} dBFS` + (peak >= 0.999 ? " · CLIP" : "");
+}
+
 init();
 </script>
 </body>

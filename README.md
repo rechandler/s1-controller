@@ -39,6 +39,11 @@ The app works offline. It is a single HTML file and uses the browser's built-in 
   can send them all back to the S-1, and can be exported or imported as JSON.
 - **Keyboard, bend, mod, expression, hold**: play with the mouse or the computer keys
   (`A W S E D F T G Y H U J K`, with `Z`/`X` for octave). **Panic** stops stuck notes.
+- **Oscilloscope**: the S-1 also shows up in Windows as a USB audio input, so the app can show its
+  live output. Click **Start**, allow microphone access, and pick the S-1 under **Input** (it is
+  picked automatically when found). It has a triggered waveform view and a spectrum view, time and
+  gain controls, and a readout of frequency, note, cents and peak level. Click the trace to freeze it.
+  The app only listens to this audio. It never plays it back, so there's no feedback.
 - **MIDI log**: shows every message sent and received, with parameter names.
 
 ## MIDI reference used
@@ -74,6 +79,8 @@ the script in `index.html`. You can rename controls there or turn one into label
 - **Sliders don't follow the S-1**: pick the S-1 under **In**, and turn on CC transmit in the S-1's MIDI settings.
 - **Nothing changes on the S-1**: check that **Synth ch** matches the S-1's MIDI channel, and that
   the S-1's MIDI receive (Rx) for CC is on.
+- **Scope is flat**: pick the S-1 under **Input**, and play a note. If it's still flat, open
+  Windows Sound settings → Input and check that the S-1 is enabled and not muted.
 - **MIDI permission was denied**: click the lock icon in the address bar, set MIDI to Allow, then reload.
 
 ## Building
