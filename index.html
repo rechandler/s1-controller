@@ -792,21 +792,62 @@ function stopScope(quiet){
   $("#scopeBtn").textContent = "Start"; $("#scopeRead").textContent = "";
   if (!quiet) drawScopeIdle("Stopped.");
 }
-function estimatePitch(buf, sr){
-  // Average period between rising zero crossings (with hysteresis). Good enough for a synth.
-  let last = -1, sum = 0, n = 0, armed = false, peak = 0;
-  for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
-  if (peak < 0.01) return {hz:0, peak};
-  const th = peak * 0.1;
+/* Rising edges through the middle of the signal's own range, with hysteresis.
+   Using the midpoint (not 0 V) and a 25% re-arm band keeps ringing, tilted
+   square tops and DC offset (e.g. narrow pulse widths) from re-triggering. */
+function risingEdges(buf){
+  let mn = Infinity, mx = -Infinity;
+  for (let i = 0; i < buf.length; i++){ const v = buf[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
+  const peak = Math.max(Math.abs(mn), Math.abs(mx)), range = mx - mn, edges = [];
+  if (range < 0.004) return {edges, peak};
+  const mid = (mx + mn) / 2, rearm = mid - range * 0.25;
+  let armed = false;
   for (let i = 1; i < buf.length; i++){
-    if (buf[i] < -th) armed = true;
-    if (armed && buf[i-1] <= 0 && buf[i] > 0){
-      const x = i - 1 + buf[i-1] / (buf[i-1] - buf[i]);
-      if (last >= 0){ sum += x - last; n++; }
-      last = x; armed = false;
+    if (buf[i] < rearm) armed = true;
+    if (armed && buf[i-1] < mid && buf[i] >= mid){
+      edges.push(i - 1 + (mid - buf[i-1]) / (buf[i] - buf[i-1]));   // sub-sample position
+      armed = false;
     }
   }
-  return {hz: n >= 2 ? sr / (sum / n) : 0, peak};
+  return {edges, peak};
+}
+/* Period = the smallest edge-to-edge step that repeats evenly. A waveform with two
+   rising crossings per cycle has uneven single steps but even double steps. */
+function estimatePitch(edges, sr){
+  for (let k = 1; k <= 4 && edges.length >= k + 3; k++){
+    const d = [];
+    for (let i = 0; i + k < edges.length; i++) d.push(edges[i+k] - edges[i]);
+    d.sort((a, b) => a - b);
+    const med = d[d.length >> 1], spread = d[Math.floor(d.length * 0.9)] - d[Math.floor(d.length * 0.1)];
+    if (spread <= med * 0.02 + 1.5){
+      let sum = 0, n = 0;
+      for (const v of d) if (Math.abs(v - med) <= med * 0.02 + 1.5){ sum += v; n++; }
+      return sr / (sum / n);
+    }
+  }
+  return 0;
+}
+const sampleAt = (buf, p) => { const i = Math.floor(p); return buf[i] + (buf[i+1] - buf[i]) * (p - i); };
+/* Pick the trigger edge whose waveform best matches what is on screen now, so the
+   trace stays on the same point of the cycle even when a cycle has several edges. */
+function chooseTrigger(buf, edges, span){
+  const cands = [];
+  for (const x of edges){ if (x >= buf.length - span - 2) break; cands.push(x); if (cands.length >= 48) break; }
+  if (!cands.length){ scope.tmpl = null; return null; }
+  const N = 96, t = scope.tmpl;
+  let best = cands[0];
+  if (t && t.span === span && cands.length > 1){
+    let bestErr = Infinity;
+    for (const x of cands){
+      let err = 0;
+      for (let k = 0; k < N && err < bestErr; k++){ const d = sampleAt(buf, x + k * span / N) - t.v[k]; err += d * d; }
+      if (err < bestErr){ bestErr = err; best = x; }
+    }
+  }
+  const v = new Float32Array(N);
+  for (let k = 0; k < N; k++) v[k] = sampleAt(buf, best + k * span / N);
+  scope.tmpl = {span, v};
+  return best;
 }
 function noteOf(hz){
   const m = 69 + 12 * Math.log2(hz / 440), r = Math.round(m), cents = Math.round((m - r) * 100);
@@ -841,20 +882,24 @@ function scopeLoop(){
   } else {
     scope.an.getFloatTimeDomainData(scope.buf);
     const buf = scope.buf, span = Math.min(buf.length >> 1, Math.round(+$("#scopeTime").value / 1000 * sr));
-    let start = buf.length - span;           // free-running: newest samples
+    scope.edges = risingEdges(buf);
+    let start = buf.length - span - 1;       // free-running: newest samples
     if ($("#scopeTrig").checked){
-      // first rising crossing of 0 in the older half, so a full window always follows it
-      let armed = false;
-      for (let i = 1; i < buf.length - span; i++){
-        if (buf[i] < -0.01) armed = true;
-        if (armed && buf[i-1] <= 0 && buf[i] > 0){ start = i; break; }
-      }
+      const x = chooseTrigger(buf, scope.edges.edges, span);
+      if (x !== null) start = x;
     }
+    scope.lastStart = start;
     g.beginPath();
-    const step = span / w;
-    for (let x = 0; x < w; x++){
+    const step = span / w, ypos = v => h/2 - clamp(v * gain, -1, 1) * (h/2 - 2*dpr);
+    if (step < 1){
+      // zoomed in: interpolate between samples from the exact (fractional) trigger point
+      for (let x = 0; x <= w; x++){
+        const v = sampleAt(buf, start + x * step);
+        x ? g.lineTo(x, ypos(v)) : g.moveTo(x, ypos(v));
+      }
+    } else for (let x = 0; x < w; x++){
       // min/max per pixel column keeps narrow spikes visible at long time spans
-      const a = start + Math.floor(x * step), b = Math.max(a + 1, start + Math.floor((x + 1) * step));
+      const a = Math.floor(start + x * step), b = Math.max(a + 1, Math.floor(start + (x + 1) * step));
       let mn = 1e9, mx = -1e9;
       for (let i = a; i < b; i++){ const v = buf[i]; if (v < mn) mn = v; if (v > mx) mx = v; }
       const y1 = h/2 - clamp(mx * gain, -1, 1) * (h/2 - 2*dpr), y2 = h/2 - clamp(mn * gain, -1, 1) * (h/2 - 2*dpr);
@@ -865,7 +910,8 @@ function scopeLoop(){
     g.fillStyle = "#9aa1ab";
     g.fillText(`${(+$("#scopeTime").value / 10).toString()} ms/div`, 6*dpr, h - 6*dpr);
   }
-  const {hz, peak} = estimatePitch(scope.buf, sr);
+  if ($("#scopeMode").value === "spec") scope.edges = risingEdges(scope.buf);
+  const {edges, peak} = scope.edges, hz = estimatePitch(edges, sr);
   const dbfs = peak > 0 ? (20 * Math.log10(peak)).toFixed(1) : "−∞";
   $("#scopeRead").textContent = (hz > 15 && hz < 12000 ? `${hz.toFixed(1)} Hz · ${noteOf(hz)} · ` : "") + `peak ${dbfs} dBFS` + (peak >= 0.999 ? " · CLIP" : "");
 }
