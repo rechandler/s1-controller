@@ -55,7 +55,8 @@ section.card p.note{margin:-4px 0 10px;color:var(--dim);font-size:12px}
 input[type=range]{width:100%;accent-color:var(--accent);margin:6px 0 0;height:22px}
 .param.unknown input[type=range]{accent-color:var(--unknown)}
 .seg{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
-.seg button{flex:1 1 auto;min-width:54px;background:var(--panel2);border:1px solid var(--line);border-radius:6px;
+.seg.grid3{display:grid;grid-template-columns:repeat(3,1fr)}
+.seg button{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--panel2);border:1px solid var(--line);border-radius:6px;
   padding:5px 8px;cursor:pointer;font-size:13px}
 .seg button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#111;font-weight:600}
 .seg button:hover{border-color:var(--accent)}
@@ -202,7 +203,7 @@ footer#perf{position:fixed;left:0;right:0;bottom:0;z-index:4;background:#0d0e10;
       <li>A grey value means the app doesn't know the S-1's current setting yet. It turns orange once you set it here or the S-1 reports it.</li>
       <li>Mouse wheel over a slider moves it by 1. Double-click a slider to reset it to its default.</li>
       <li>Play from the computer keyboard: <code>A W S E D F T G Y H U J K</code> is one octave. <code>Z</code> and <code>X</code> shift the octave.</li>
-      <li>For switch settings, the number next to the name is the raw CC value. Turn the switch on the S-1 to see which value it sends.</li>
+      <li>Switch settings, such as the draw switch, LFO waveform or polyphony mode, are buttons. The lit button shows the current setting.</li>
     </ul>
   </div>
 </main>
@@ -233,29 +234,29 @@ footer#perf{position:fixed;left:0;right:0;bottom:0;z-index:4;background:#0d0e10;
 /* ---------------------------------------------------------------------------
    Parameter map for the Roland S-1 (AIRA Compact), firmware 1.02+.
    CC numbers come from Roland's S-1 control change list (see README).
-   type: "cont" = 0–127, "bi" = centred on 64, "enum" = labelled steps,
-         "onoff" = 0 / 127.
+   type: "cont" = 0–127, "bi" = centred on 64, "onoff" = 0 / 127,
+         "enum" = buttons. The S-1 numbers switch positions 0, 1, 2… (option order
+         and values match open-source S-1 editors and a hardware capture of the
+         CCs the S-1 sends), so an enum sends the option's index.
    menu: true = parameter you normally reach with SHIFT + pad menus on the S-1.
-   For enum switches, values are sent at the middle of each range, so they
-   still land on the right step if Roland's internal split differs slightly.
 --------------------------------------------------------------------------- */
 const SECTIONS = [
   {id:"osc", title:"Oscillator", params:[
-    {cc:14, name:"Range", type:"cont", def:64, hint:"Octave footage (stepped on the S-1)"},
+    {cc:14, name:"Range", type:"enum", opts:["64'","32'","16'","8'","4'","2'"], def:2},
     {cc:76, name:"Fine tune", type:"bi", def:64, menu:true},
     {cc:13, name:"LFO → pitch", type:"cont", def:0},
     {cc:15, name:"Pulse width", type:"cont", def:0},
-    {cc:16, name:"PWM source", type:"cont", def:0, hint:"Switch on the S-1 (LFO / manual / envelope). Turn it on the S-1 to see each value."},
+    {cc:16, name:"PWM source", type:"enum", opts:["Env","Manual","LFO"], def:1},
     {cc:19, name:"Square level", type:"cont", def:127},
     {cc:20, name:"Saw level", type:"cont", def:0},
     {cc:21, name:"Sub level", type:"cont", def:0},
-    {cc:22, name:"Sub osc type", type:"cont", def:0, hint:"Switch: −1 oct, −2 oct, −2 oct narrow pulse"},
+    {cc:22, name:"Sub osc type", type:"enum", opts:["−2 asym","−2 oct","−1 oct"], tips:["−2 octaves, asymmetric pulse","−2 octaves","−1 octave"], def:2},
     {cc:23, name:"Noise level", type:"cont", def:0},
-    {cc:78, name:"Noise mode", type:"cont", def:0, menu:true, hint:"Stepped switch"},
+    {cc:78, name:"Noise mode", type:"enum", opts:["Pink","White"], def:1, menu:true},
     {cc:18, name:"Pitch bend range", type:"cont", def:16, menu:true, hint:"Oscillator bend sensitivity"},
   ]},
   {id:"draw", title:"OSC Draw / Chop", params:[
-    {cc:107, name:"Draw switch (Step/Slope)", type:"cont", def:0, menu:true, hint:"Switch: off / step / slope"},
+    {cc:107, name:"Draw switch", type:"enum", opts:["Off","Step","Slope"], def:0, menu:true},
     {cc:102, name:"Draw multiply", type:"cont", def:0, menu:true, hint:"Works when Draw is STEP or SLOPE"},
     {cc:103, name:"Chop overtone", type:"cont", def:0, menu:true},
     {cc:104, name:"Chop comb", type:"cont", def:0, menu:true},
@@ -273,20 +274,20 @@ const SECTIONS = [
     {cc:75, name:"Decay", type:"cont", def:64},
     {cc:30, name:"Sustain", type:"cont", def:127},
     {cc:72, name:"Release", type:"cont", def:20},
-    {cc:29, name:"Envelope trigger mode", type:"cont", def:0, menu:true, hint:"Switch: gate / gate+trig / LFO"},
-    {cc:28, name:"Amp mode (Gate/Env)", type:"cont", def:127, menu:true, hint:"Switch: amp follows gate or envelope"},
+    {cc:29, name:"Envelope trigger", type:"enum", opts:["LFO","Gate","Gate+Trig"], def:2, menu:true},
+    {cc:28, name:"Amp mode", type:"enum", opts:["Gate","Env"], def:1, menu:true, hint:"Amp follows the gate or the envelope"},
   ]},
   {id:"lfo", title:"LFO", params:[
     {cc:3,   name:"Rate", type:"cont", def:64},
-    {cc:12,  name:"Waveform", type:"cont", def:0, hint:"Stepped waveform selector"},
-    {cc:79,  name:"LFO mode", type:"cont", def:0, menu:true, hint:"Stepped switch"},
-    {cc:106, name:"LFO sync mode", type:"cont", def:0, menu:true, hint:"Tempo sync (firmware 1.02+)"},
-    {cc:105, name:"LFO key trigger", type:"onoff", def:0, menu:true, hint:"Restart the LFO on each note"},
+    {cc:12,  name:"Waveform", type:"enum", opts:["Saw","Inv saw","Triangle","Square","Random","Noise"], def:2},
+    {cc:79,  name:"LFO mode", type:"enum", opts:["Normal","Fast"], def:0, menu:true},
+    {cc:106, name:"LFO sync", type:"enum", opts:["Off","On"], def:0, menu:true, hint:"Lock the LFO rate to the tempo (firmware 1.02+)"},
+    {cc:105, name:"LFO key trigger", type:"enum", opts:["Off","On"], def:0, menu:true, hint:"Restart the LFO on each note"},
     {cc:17,  name:"Mod wheel → LFO depth", type:"cont", def:64, menu:true, hint:"LFO modulation depth"},
   ]},
   {id:"voice", title:"Voice", params:[
-    {cc:80, name:"Polyphony mode", type:"cont", def:0, menu:true, hint:"Switch: mono / unison / poly / chord"},
-    {cc:31, name:"Portamento mode", type:"cont", def:0, menu:true, hint:"Switch: off / on / auto (legato)"},
+    {cc:80, name:"Polyphony mode", type:"enum", opts:["Mono","Unison","Poly","Chord"], def:0, menu:true},
+    {cc:31, name:"Portamento mode", type:"enum", opts:["Off","On","Auto"], def:0, menu:true, hint:"Auto glides only between legato notes"},
     {cc:5,  name:"Portamento time", type:"cont", def:0, menu:true},
     {cc:65, name:"Portamento on/off", type:"onoff", def:0, menu:true},
     {cc:77, name:"Keyboard transpose", type:"bi", def:64, menu:true},
@@ -301,7 +302,7 @@ const SECTIONS = [
     {cc:87, name:"Voice 4 key shift", type:"bi", def:64, menu:true},
   ]},
   {id:"fx", title:"Effects", params:[
-    {cc:93, name:"Chorus type", type:"cont", def:0, menu:true, hint:"Switch: off and chorus types"},
+    {cc:93, name:"Chorus", type:"enum", opts:["Off","1","2","3","4"], def:0, menu:true},
     {cc:92, name:"Delay level", type:"cont", def:0},
     {cc:90, name:"Delay time", type:"cont", def:64, menu:true},
     {cc:91, name:"Reverb level", type:"cont", def:0},
@@ -338,8 +339,15 @@ function toast(msg){
   const t = $("#toast"); t.textContent = msg; t.classList.add("show");
   clearTimeout(toast.t); toast.t = setTimeout(()=>t.classList.remove("show"), 1800);
 }
+// CC value -> option index. The S-1 sends 0, 1, 2…; larger values (from other
+// gear, or saved by older versions of this app) are read as even 0–127 bands.
+function enumIndex(p, v){
+  const n = p.opts.length;
+  return v < n ? v : Math.min(n - 1, Math.floor(v * n / 128));
+}
 function fmt(p, v){
   if (v === undefined) return "—";
+  if (p.type === "enum") return p.opts[enumIndex(p, v)];
   if (p.type === "bi") { const d = v - 64; return d > 0 ? "+"+d : String(d); }
   if (p.type === "onoff") return v >= 64 ? "ON" : "OFF";
   return String(v);
@@ -370,6 +378,7 @@ function queueCC(cc, v){
 function setValue(cc, v, {transmit=true, fromDevice=false}={}){
   const p = params.get(cc); if (!p) return;
   v = clamp(v|0, 0, 127);
+  if (p.type === "enum" && !fromDevice) v = enumIndex(p, v);
   values[cc] = v;
   if (transmit) queueCC(cc, v);
   renderValue(p, fromDevice);
@@ -385,12 +394,16 @@ function buildParams(){
     for (const p of s.params){
       const el = document.createElement("div");
       el.className = "param unknown";
-      el.dataset.search = `${p.name} ${s.title} cc ${p.cc} cc${p.cc} ${p.hint||""}`.toLowerCase();
+      el.dataset.search = `${p.name} ${s.title} cc ${p.cc} cc${p.cc} ${p.hint||""} ${(p.opts||[]).join(" ")}`.toLowerCase();
       const badge = p.menu ? `<span class="badge" title="Normally behind SHIFT + pad menus on the S-1">MENU</span>` : "";
-      el.innerHTML = `<div class="top"><label for="cc${p.cc}">${p.name}</label>${badge}<span class="val">—</span></div>`;
-      if (p.type === "onoff"){
+      el.innerHTML = `<div class="top"><label${p.type === "cont" || p.type === "bi" ? ` for="cc${p.cc}"` : ""}>${p.name}</label>${badge}<span class="val">—</span></div>`;
+      if (p.type === "onoff" || p.type === "enum"){
         const seg = document.createElement("div"); seg.className = "seg";
-        seg.innerHTML = `<button data-v="0">Off</button><button data-v="127">On</button>`;
+        seg.setAttribute("role", "group"); seg.setAttribute("aria-label", p.name);
+        if (p.type === "enum" && p.opts.length >= 6) seg.classList.add("grid3");
+        seg.innerHTML = p.type === "enum"
+          ? p.opts.map((o, i) => `<button data-v="${i}" title="${(p.tips||[])[i] || o}">${o}</button>`).join("")
+          : `<button data-v="0">Off</button><button data-v="127">On</button>`;
         seg.addEventListener("click", e => {
           const b = e.target.closest("button"); if (b) setValue(p.cc, +b.dataset.v);
         });
@@ -422,7 +435,8 @@ function renderValue(p){
   p.valEl.textContent = fmt(p, v);
   if (p.range && v !== undefined && !p.dragging) p.range.value = v;
   if (p.seg) p.seg.querySelectorAll("button").forEach(b => {
-    b.setAttribute("aria-pressed", String(v !== undefined && ((+b.dataset.v >= 64) === (v >= 64))));
+    const on = v !== undefined && (p.type === "enum" ? enumIndex(p, v) === +b.dataset.v : (+b.dataset.v >= 64) === (v >= 64));
+    b.setAttribute("aria-pressed", String(on));
   });
 }
 function renderAll(){ params.forEach(renderValue); }
@@ -560,7 +574,8 @@ async function sendSnapshot(vals, name){
   if (!out){ toast("Connect to the S-1 first"); return; }
   for (const [cc, v] of Object.entries(vals)){
     if (!params.has(+cc)) continue;
-    values[+cc] = v; sendCC(+cc, v); renderValue(params.get(+cc));
+    const p = params.get(+cc), val = p.type === "enum" ? enumIndex(p, v) : v;
+    values[+cc] = val; sendCC(+cc, val); renderValue(p);
     await new Promise(r => setTimeout(r, 4));   // gentle pacing for USB MIDI
   }
   toast(`Sent "${name}"`);

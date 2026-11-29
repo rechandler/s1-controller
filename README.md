@@ -66,11 +66,14 @@ the header if you changed them on the S-1.
 Sources: Roland's S-1 owner's manual (v1.02) MIDI implementation chart and control change list,
 and the [midi.guide S-1 dataset](https://midi.guide/d/roland/s-1/) (CC-BY-SA-4.0).
 
-**Switch parameters.** Some settings are switches with a few positions, such as PWM source, sub type,
-LFO waveform and polyphony mode. The app shows each one as a 0–127 slider with the raw value, and the
-S-1 snaps to the nearest position. To see which value matches which position, turn the switch on the
-S-1 and read the number in the app. Every parameter is defined in the `SECTIONS` table at the top of
-the script in `index.html`. You can rename controls there or turn one into labelled buttons.
+**Switch parameters.** Switch settings are buttons: range, PWM source, sub osc type, noise mode,
+draw switch, envelope trigger, amp mode, LFO waveform, LFO mode, sync and key trigger, polyphony mode,
+portamento mode and chorus. The S-1 numbers switch positions 0, 1, 2…, so each button sends its
+position number. The option order matches open-source S-1 editors ([s1_dashboard](https://github.com/jobarbo/s1_dashboard),
+[s1-grid](https://github.com/pzuzarte/s1-grid)) and a [capture of the CCs a real S-1 sends](https://github.com/russellyvr/Synths)
+for LFO waveform, range, PWM source, portamento mode and polyphony mode. Continuous settings, such as
+fine tune, transpose, chord key shift and bend ranges, stay as sliders. Every parameter is defined in the
+`SECTIONS` table at the top of the script in `index.html`.
 
 ## Troubleshooting
 
