@@ -86,6 +86,7 @@ the script in `index.html`. You can rename controls there or turn one into label
 ## Building
 
 - `.github/workflows/installer.yml` builds the installer with Inno Setup (`installer/s1-controller.iss`)
-  on every push. The `.exe` is attached to the workflow run. When you push a `v*` tag, such as `v1.0.0`,
-  it also publishes a GitHub release with the installer.
+  on every push. The `.exe` is attached to the workflow run. The version lives in `VERSION`: when a push
+  to `main` carries a version that has no release yet, the workflow publishes release `v<version>` with
+  the installer. To ship a new version, bump `VERSION`.
 - `.github/workflows/pages.yml` publishes `index.html` and `assets/` to GitHub Pages on every push to `main`.
